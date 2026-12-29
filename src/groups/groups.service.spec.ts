@@ -1,4 +1,8 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { GroupsService } from './groups.service';
 import { GroupsRepository } from './groups.repository';
 
@@ -14,6 +18,14 @@ function createMockRepository() {
     countMembers: jest.fn(),
     getMemberGroupIds: jest.fn(),
     getMemberUserIds: jest.fn(),
+    findMemberRole: jest.fn(),
+    countOwners: jest.fn(),
+    update: jest.fn(),
+    delete: jest.fn(),
+    removeMember: jest.fn(),
+    updateMemberRole: jest.fn(),
+    hasExpenses: jest.fn(),
+    hasExpensesInvolving: jest.fn(),
   };
 }
 
@@ -189,5 +201,199 @@ describe('GroupsService', () => {
     await expect(service.getMemberUserIds('group-1')).resolves.toEqual([
       'user-1',
     ]);
+  });
+  describe('administración de grupos compartidos', () => {
+    const SHARED = { ...GROUP_MODEL, id: 'group-2', isDefault: false };
+
+    beforeEach(() => {
+      repository.findById.mockResolvedValue(SHARED);
+    });
+
+    describe('assertOwnerOfSharedGroup', () => {
+      it('404 si el grupo no existe', async () => {
+        repository.findById.mockResolvedValue(null);
+        await expect(
+          service.assertOwnerOfSharedGroup('user-1', 'group-2'),
+        ).rejects.toThrow(NotFoundException);
+      });
+
+      it('403 si no es miembro', async () => {
+        repository.findMemberRole.mockResolvedValue(null);
+        await expect(
+          service.assertOwnerOfSharedGroup('user-1', 'group-2'),
+        ).rejects.toThrow('not_a_group_member');
+      });
+
+      it('403 si es miembro pero no OWNER', async () => {
+        repository.findMemberRole.mockResolvedValue('MEMBER');
+        await expect(
+          service.assertOwnerOfSharedGroup('user-1', 'group-2'),
+        ).rejects.toThrow('only_group_owner_allowed');
+      });
+
+      it('409 si es el grupo Personal, aunque sea OWNER', async () => {
+        repository.findById.mockResolvedValue(GROUP_MODEL);
+        repository.findMemberRole.mockResolvedValue('OWNER');
+        await expect(
+          service.assertOwnerOfSharedGroup('user-1', 'group-1'),
+        ).rejects.toThrow('cannot_modify_personal_group');
+      });
+
+      it('pasa si es OWNER de un grupo compartido', async () => {
+        repository.findMemberRole.mockResolvedValue('OWNER');
+        await expect(
+          service.assertOwnerOfSharedGroup('user-1', 'group-2'),
+        ).resolves.toBeUndefined();
+      });
+    });
+
+    describe('patch / delete', () => {
+      beforeEach(() => repository.findMemberRole.mockResolvedValue('OWNER'));
+
+      it('patch renombra el grupo', async () => {
+        repository.update.mockResolvedValue({ ...SHARED, name: 'Viaje' });
+        const result = await service.patch('user-1', 'group-2', {
+          name: 'Viaje',
+        });
+        expect(repository.update).toHaveBeenCalledWith('group-2', 'Viaje');
+        expect(result.name).toBe('Viaje');
+      });
+
+      it('delete borra un grupo sin gastos', async () => {
+        repository.hasExpenses.mockResolvedValue(false);
+        await service.delete('user-1', 'group-2');
+        expect(repository.delete).toHaveBeenCalledWith('group-2');
+      });
+
+      it('delete rechaza un grupo con gastos', async () => {
+        repository.hasExpenses.mockResolvedValue(true);
+        await expect(service.delete('user-1', 'group-2')).rejects.toThrow(
+          ConflictException,
+        );
+        expect(repository.delete).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('removeMember', () => {
+      it('un OWNER puede quitar a otro miembro', async () => {
+        repository.findMemberRole
+          .mockResolvedValueOnce('OWNER') // quien llama
+          .mockResolvedValueOnce('MEMBER'); // el objetivo
+        repository.hasExpensesInvolving.mockResolvedValue(false);
+
+        await service.removeMember('user-1', 'group-2', 'user-2');
+
+        expect(repository.removeMember).toHaveBeenCalledWith(
+          'group-2',
+          'user-2',
+        );
+      });
+
+      it('un MEMBER no puede quitar a otro, pero sí salirse a sí mismo', async () => {
+        repository.findMemberRole.mockResolvedValue('MEMBER');
+        repository.hasExpensesInvolving.mockResolvedValue(false);
+
+        await expect(
+          service.removeMember('user-2', 'group-2', 'user-3'),
+        ).rejects.toThrow('only_group_owner_can_remove_members');
+
+        await service.removeMember('user-2', 'group-2', 'user-2');
+        expect(repository.removeMember).toHaveBeenCalledWith(
+          'group-2',
+          'user-2',
+        );
+      });
+
+      it('404 si el objetivo no es miembro', async () => {
+        repository.findMemberRole
+          .mockResolvedValueOnce('OWNER')
+          .mockResolvedValueOnce(null);
+        await expect(
+          service.removeMember('user-1', 'group-2', 'user-9'),
+        ).rejects.toThrow('member_not_found');
+      });
+
+      it('no se puede quitar (ni salir) al último OWNER', async () => {
+        repository.findMemberRole.mockResolvedValue('OWNER');
+        repository.countOwners.mockResolvedValue(1);
+        await expect(
+          service.removeMember('user-1', 'group-2', 'user-1'),
+        ).rejects.toThrow('last_owner_cannot_leave');
+        expect(repository.removeMember).not.toHaveBeenCalled();
+      });
+
+      it('un OWNER sí puede salir si hay otro OWNER', async () => {
+        repository.findMemberRole.mockResolvedValue('OWNER');
+        repository.countOwners.mockResolvedValue(2);
+        repository.hasExpensesInvolving.mockResolvedValue(false);
+        await service.removeMember('user-1', 'group-2', 'user-1');
+        expect(repository.removeMember).toHaveBeenCalled();
+      });
+
+      it('no se puede quitar a quien tiene gastos en el grupo', async () => {
+        repository.findMemberRole.mockResolvedValue('MEMBER');
+        repository.hasExpensesInvolving.mockResolvedValue(true);
+        await expect(
+          service.removeMember('user-2', 'group-2', 'user-2'),
+        ).rejects.toThrow('member_has_expenses_in_group');
+        expect(repository.removeMember).not.toHaveBeenCalled();
+      });
+
+      it('no aplica al grupo Personal', async () => {
+        repository.findById.mockResolvedValue(GROUP_MODEL);
+        repository.findMemberRole.mockResolvedValue('OWNER');
+        await expect(
+          service.removeMember('user-1', 'group-1', 'user-1'),
+        ).rejects.toThrow('cannot_modify_personal_group');
+      });
+    });
+
+    describe('patchMemberRole', () => {
+      it('un OWNER promueve a un miembro', async () => {
+        repository.findMemberRole
+          .mockResolvedValueOnce('OWNER')
+          .mockResolvedValueOnce('MEMBER');
+        repository.updateMemberRole.mockResolvedValue({
+          ...MEMBER_MODEL,
+          userId: 'user-2',
+          role: 'OWNER',
+        });
+
+        const result = await service.patchMemberRole(
+          'user-1',
+          'group-2',
+          'user-2',
+          { role: 'OWNER' },
+        );
+
+        expect(repository.updateMemberRole).toHaveBeenCalledWith(
+          'group-2',
+          'user-2',
+          'OWNER',
+        );
+        expect(result.role).toBe('OWNER');
+      });
+
+      it('no se puede degradar al último OWNER', async () => {
+        repository.findMemberRole.mockResolvedValue('OWNER');
+        repository.countOwners.mockResolvedValue(1);
+        await expect(
+          service.patchMemberRole('user-1', 'group-2', 'user-1', {
+            role: 'MEMBER',
+          }),
+        ).rejects.toThrow('last_owner_cannot_be_demoted');
+      });
+
+      it('404 si el objetivo no es miembro', async () => {
+        repository.findMemberRole
+          .mockResolvedValueOnce('OWNER')
+          .mockResolvedValueOnce(null);
+        await expect(
+          service.patchMemberRole('user-1', 'group-2', 'user-9', {
+            role: 'OWNER',
+          }),
+        ).rejects.toThrow('member_not_found');
+      });
+    });
   });
 });

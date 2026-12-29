@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -44,15 +45,11 @@ export class ExpensesService {
     dto: CreateExpenseDto,
   ): Promise<ExpenseResponseDto> {
     await this.groupsService.assertMembership(userId, dto.groupId);
-    await this.paymentMethodsService.assertOwnedByUser(
-      dto.paymentMethodId,
-      userId,
-    );
-
     const group = await this.groupsService.findById(dto.groupId);
+    const paidByUserId = await this.resolvePayer(userId, dto, group);
 
     if (dto.installmentsCount) {
-      return this.createWithInstallments(userId, dto, group);
+      return this.createWithInstallments(userId, paidByUserId, dto, group);
     }
 
     const splits = group.isDefault ? [] : await this.buildSplits(dto);
@@ -65,11 +62,46 @@ export class ExpensesService {
       description: dto.description,
       category: dto.category,
       groupId: dto.groupId,
-      paymentMethodId: dto.paymentMethodId,
+      paymentMethodId: dto.paymentMethodId ?? null,
       createdByUserId: userId,
+      paidByUserId,
       splits,
     });
     return ExpensesMapper.toResponseDto(model);
+  }
+
+  /**
+   * Quién pagó: por defecto quien carga el gasto, pero cualquier miembro puede cargar
+   * un gasto a nombre de otro. El medio de pago es del pagador (no de quien carga), y
+   * en el grupo Personal el pagador solo puede ser el propio usuario.
+   */
+  private async resolvePayer(
+    userId: string,
+    dto: CreateExpenseDto,
+    group: GroupModel,
+  ): Promise<string> {
+    const paidByUserId = dto.paidByUserId ?? userId;
+    if (paidByUserId !== userId) {
+      if (group.isDefault) {
+        throw new BadRequestException('paid_by_must_be_self_in_personal_group');
+      }
+      const memberUserIds = await this.groupsService.getMemberUserIds(group.id);
+      if (!memberUserIds.includes(paidByUserId)) {
+        throw new BadRequestException('paid_by_not_a_group_member');
+      }
+    }
+    if (dto.paymentMethodId) {
+      await this.paymentMethodsService.assertOwnedByUser(
+        dto.paymentMethodId,
+        paidByUserId,
+      );
+    } else if (paidByUserId === userId) {
+      throw new BadRequestException('payment_method_required');
+    } else if (dto.installmentsCount) {
+      // El plan de cuotas cuelga de la tarjeta, así que no puede quedar para después.
+      throw new BadRequestException('payment_method_required_for_installments');
+    }
+    return paidByUserId;
   }
 
   /**
@@ -80,6 +112,7 @@ export class ExpensesService {
    */
   private async createWithInstallments(
     userId: string,
+    paidByUserId: string,
     dto: CreateExpenseDto,
     group: GroupModel,
   ): Promise<ExpenseResponseDto> {
@@ -94,8 +127,9 @@ export class ExpensesService {
       throw new BadRequestException('installments_count_too_high_for_amount');
     }
 
+    // resolvePayer garantiza que con cuotas siempre hay medio de pago.
     const plan = await this.expensesRepository.createInstallmentPlan({
-      paymentMethodId: dto.paymentMethodId,
+      paymentMethodId: dto.paymentMethodId!,
       totalAmount,
       installmentsCount,
     });
@@ -111,8 +145,9 @@ export class ExpensesService {
       description: dto.description,
       category: dto.category,
       groupId: dto.groupId,
-      paymentMethodId: dto.paymentMethodId,
+      paymentMethodId: dto.paymentMethodId!,
       createdByUserId: userId,
+      paidByUserId,
       installmentPlanId: plan.id,
       installmentNumber: 1,
       splits,
@@ -167,6 +202,7 @@ export class ExpensesService {
         groupId: sourceExpense.groupId,
         paymentMethodId: sourceExpense.paymentMethodId,
         createdByUserId: sourceExpense.createdByUserId,
+        paidByUserId: sourceExpense.paidByUserId,
         installmentPlanId: plan.id,
         installmentNumber: nextInstallmentNumber,
         splits,
@@ -200,6 +236,9 @@ export class ExpensesService {
       groupIds,
       category: query.category,
       paymentMethodId: query.paymentMethodId,
+      pendingPaymentMethodForUserId: query.pendingPaymentMethod
+        ? userId
+        : undefined,
       currency: query.currency,
       dateFrom: query.dateFrom ? new Date(query.dateFrom) : undefined,
       dateTo: query.dateTo ? new Date(query.dateTo) : undefined,
@@ -237,9 +276,14 @@ export class ExpensesService {
     }
 
     if (dto.paymentMethodId) {
+      // El medio de pago es de quien pagó: solo él puede elegirlo (o cambiarlo), que es como
+      // completa un gasto que otro cargó a su nombre sin medio de pago.
+      if (userId !== expense.paidByUserId) {
+        throw new ForbiddenException('only_payer_can_set_payment_method');
+      }
       await this.paymentMethodsService.assertOwnedByUser(
         dto.paymentMethodId,
-        userId,
+        expense.paidByUserId,
       );
     }
 

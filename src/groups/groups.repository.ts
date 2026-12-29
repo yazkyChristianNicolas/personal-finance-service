@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { GroupRole } from '../../generated/prisma/enums';
 import { PrismaService } from '../prisma/prisma.service';
 import { GroupModel, GroupMemberModel } from './model/group.model';
 import { GroupsMapper } from './groups.mapper';
@@ -91,6 +92,84 @@ export class GroupsRepository {
 
   countMembers(groupId: string): Promise<number> {
     return this.prisma.groupMember.count({ where: { groupId } });
+  }
+
+  /** Rol del usuario en el grupo, o null si no es miembro. */
+  async findMemberRole(
+    groupId: string,
+    userId: string,
+  ): Promise<GroupRole | null> {
+    const row = await this.prisma.groupMember.findUnique({
+      where: { userId_groupId: { userId, groupId } },
+      select: { role: true },
+    });
+    return row?.role ?? null;
+  }
+
+  countOwners(groupId: string): Promise<number> {
+    return this.prisma.groupMember.count({
+      where: { groupId, role: 'OWNER' },
+    });
+  }
+
+  async update(groupId: string, name: string): Promise<GroupModel> {
+    const row = await this.prisma.group.update({
+      where: { id: groupId },
+      data: { name },
+    });
+    return GroupsMapper.toModel(row);
+  }
+
+  async delete(groupId: string): Promise<void> {
+    await this.prisma.group.delete({ where: { id: groupId } });
+  }
+
+  async removeMember(groupId: string, userId: string): Promise<void> {
+    await this.prisma.groupMember.delete({
+      where: { userId_groupId: { userId, groupId } },
+    });
+  }
+
+  async updateMemberRole(
+    groupId: string,
+    userId: string,
+    role: GroupRole,
+  ): Promise<GroupMemberModel> {
+    const row = await this.prisma.groupMember.update({
+      where: { userId_groupId: { userId, groupId } },
+      data: { role },
+      include: {
+        user: { select: { id: true, email: true, displayName: true } },
+      },
+    });
+    return GroupsMapper.toMemberModel(row);
+  }
+
+  async hasExpenses(groupId: string): Promise<boolean> {
+    const row = await this.prisma.expense.findFirst({
+      where: { groupId },
+      select: { id: true },
+    });
+    return row !== null;
+  }
+
+  /** ¿El usuario pagó, cargó o tiene una parte (split) de algún gasto del grupo? */
+  async hasExpensesInvolving(
+    groupId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const row = await this.prisma.expense.findFirst({
+      where: {
+        groupId,
+        OR: [
+          { paidByUserId: userId },
+          { createdByUserId: userId },
+          { splits: { some: { userId } } },
+        ],
+      },
+      select: { id: true },
+    });
+    return row !== null;
   }
 
   /** Grupos donde el usuario es miembro — usado por ExpensesService para filtrar implícitamente. */

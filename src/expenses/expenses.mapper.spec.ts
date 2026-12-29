@@ -20,6 +20,12 @@ const INSTALLMENT_PLAN_ROW: InstallmentPlan = {
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
 };
 
+const USER_ROW = {
+  id: 'user-1',
+  displayName: 'Ana',
+  email: 'ana@example.com',
+};
+
 const EXPENSE_ROW: ExpenseRowWithSplits = {
   id: 'expense-1',
   date: new Date('2026-01-01T00:00:00.000Z'),
@@ -30,6 +36,9 @@ const EXPENSE_ROW: ExpenseRowWithSplits = {
   groupId: 'group-1',
   paymentMethodId: 'pm-1',
   createdByUserId: 'user-1',
+  createdBy: USER_ROW,
+  paidByUserId: 'user-1',
+  paidBy: USER_ROW,
   isRecurring: false,
   recurringTemplateId: null,
   installmentPlanId: null,
@@ -82,6 +91,36 @@ describe('ExpensesMapper', () => {
       description: 'Supermercado',
       category: 'groceries',
       groupId: 'group-1',
+      createdBy: {
+        userId: 'user-1',
+        displayName: 'Ana',
+        email: 'ana@example.com',
+      },
+      paidBy: {
+        userId: 'user-1',
+        displayName: 'Ana',
+        email: 'ana@example.com',
+      },
+    });
+  });
+
+  it('toModel expone quién cargó y quién pagó como referencias de usuario', () => {
+    const model = ExpensesMapper.toModel({
+      ...EXPENSE_ROW,
+      paidByUserId: 'user-2',
+      paidBy: { id: 'user-2', displayName: null, email: 'bob@example.com' },
+    });
+    expect(model.createdByUserId).toBe('user-1');
+    expect(model.createdBy).toEqual({
+      userId: 'user-1',
+      displayName: 'Ana',
+      email: 'ana@example.com',
+    });
+    expect(model.paidByUserId).toBe('user-2');
+    expect(model.paidBy).toEqual({
+      userId: 'user-2',
+      displayName: null,
+      email: 'bob@example.com',
     });
   });
 

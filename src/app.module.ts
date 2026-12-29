@@ -7,6 +7,7 @@ import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { GroupsModule } from './groups/groups.module';
 import { PaymentMethodsModule } from './payment-methods/payment-methods.module';
+import { GroupInvitationsModule } from './group-invitations/group-invitations.module';
 import { ExpensesModule } from './expenses/expenses.module';
 import { ApiKeysModule } from './api-keys/api-keys.module';
 import { HealthModule } from './health/health.module';
@@ -19,6 +20,7 @@ import { HealthModule } from './health/health.module';
     AuthModule,
     UsersModule,
     GroupsModule,
+    GroupInvitationsModule,
     PaymentMethodsModule,
     ExpensesModule,
     ApiKeysModule,

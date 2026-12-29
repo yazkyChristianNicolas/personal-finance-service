@@ -24,6 +24,9 @@ model User {
   paymentMethods     PaymentMethod[]
   apiKeys            ApiKey[]
   expensesCreated    Expense[]           @relation("CreatedBy")
+  expensesPaid       Expense[]           @relation("PaidBy")
+  invitationsCreated GroupInvitation[]   @relation("InvitationCreatedBy")
+  invitationsUsed    GroupInvitation[]   @relation("InvitationUsedBy")
   recurringTemplates RecurringTemplate[]
   cardStatements     CardStatement[]
 
@@ -37,6 +40,7 @@ model Group {
   createdAt DateTime @default(now())
 
   members            GroupMember[]
+  invitations        GroupInvitation[]
   expenses           Expense[]
   recurringTemplates RecurringTemplate[]
 
@@ -46,6 +50,26 @@ model Group {
 enum GroupRole {
   OWNER
   MEMBER
+}
+
+model GroupInvitation {
+  id              String    @id @default(uuid())
+  groupId         String
+  createdByUserId String
+  tokenHash       String    @unique // sha256 del token; el token en claro solo se muestra al crear
+  email           String? // si está presente, solo ese email puede aceptar
+  expiresAt       DateTime
+  usedAt          DateTime?
+  usedByUserId    String?
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  group     Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  createdBy User  @relation("InvitationCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  usedBy    User? @relation("InvitationUsedBy", fields: [usedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([groupId]) // cubre "invitaciones de un grupo"
+  @@map("group_invitations")
 }
 
 model GroupMember {
@@ -96,8 +120,9 @@ model Expense {
   description         String
   category            String
   groupId             String
-  paymentMethodId     String
-  createdByUserId     String
+  paymentMethodId     String? // null = gasto cargado a nombre de otro; el pagador lo completa después
+  createdByUserId     String // quién cargó el gasto en el sistema
+  paidByUserId        String // quién pagó efectivamente (puede ser distinto de quien lo cargó)
   isRecurring         Boolean  @default(false)
   recurringTemplateId String?
   installmentPlanId   String?
@@ -105,8 +130,9 @@ model Expense {
   createdAt           DateTime @default(now())
 
   group                Group              @relation(fields: [groupId], references: [id], onDelete: Restrict)
-  paymentMethod        PaymentMethod      @relation(fields: [paymentMethodId], references: [id], onDelete: Restrict)
+  paymentMethod        PaymentMethod?     @relation(fields: [paymentMethodId], references: [id], onDelete: Restrict)
   createdBy            User               @relation("CreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  paidBy               User               @relation("PaidBy", fields: [paidByUserId], references: [id], onDelete: Restrict)
   splits               ExpenseSplit[]
   recurringTemplate    RecurringTemplate? @relation(fields: [recurringTemplateId], references: [id])
   installmentPlan      InstallmentPlan?   @relation(fields: [installmentPlanId], references: [id])
@@ -123,6 +149,9 @@ model Expense {
   @@index([paymentMethodId])
   // Ídem — onDelete: Restrict de la FK createdBy. No hay filtro por creador en ningún endpoint hoy.
   @@index([createdByUserId])
+  // GET /expenses?pending_payment_method=true filtra por paidByUserId (+ paymentMethodId null), y
+  // además cubre el onDelete: Restrict de la FK paidBy.
+  @@index([paidByUserId])
   @@map("expenses")
 }
 

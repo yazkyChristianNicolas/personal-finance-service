@@ -9,6 +9,12 @@ const SPLIT_ROW = {
   percentage: null,
   createdAt: new Date('2026-01-01'),
 };
+const USER_ROW = {
+  id: 'user-1',
+  displayName: 'Ana',
+  email: 'ana@example.com',
+};
+
 const EXPENSE_ROW = {
   id: 'expense-1',
   date: new Date('2026-01-01'),
@@ -19,6 +25,9 @@ const EXPENSE_ROW = {
   groupId: 'group-1',
   paymentMethodId: 'pm-1',
   createdByUserId: 'user-1',
+  createdBy: USER_ROW,
+  paidByUserId: 'user-1',
+  paidBy: USER_ROW,
   isRecurring: false,
   recurringTemplateId: null,
   installmentPlanId: null,
@@ -92,6 +101,7 @@ describe('ExpensesRepository', () => {
       groupId: 'group-1',
       paymentMethodId: 'pm-1',
       createdByUserId: 'user-1',
+      paidByUserId: 'user-1',
       splits: [{ userId: 'user-1', amount: 1000 }],
     });
     const callArgs = prisma.expense.create.mock.calls[0][0];
@@ -111,6 +121,7 @@ describe('ExpensesRepository', () => {
       groupId: 'group-1',
       paymentMethodId: 'pm-1',
       createdByUserId: 'user-1',
+      paidByUserId: 'user-1',
       splits: [],
     });
     const callArgs = prisma.expense.create.mock.calls[0][0];
@@ -181,7 +192,12 @@ describe('ExpensesRepository', () => {
     expect(prisma.expense.update).toHaveBeenCalledWith({
       where: { id: 'expense-1' },
       data: { description: 'Actualizado' },
-      include: { splits: true, installmentPlan: true },
+      include: {
+        splits: true,
+        installmentPlan: true,
+        createdBy: { select: { id: true, displayName: true, email: true } },
+        paidBy: { select: { id: true, displayName: true, email: true } },
+      },
     });
     expect(result.description).toBe('Actualizado');
   });
@@ -237,7 +253,12 @@ describe('ExpensesRepository', () => {
     expect(prisma.expense.findFirst).toHaveBeenCalledWith({
       where: { installmentPlanId: 'plan-1' },
       orderBy: { installmentNumber: 'desc' },
-      include: { splits: true, installmentPlan: true },
+      include: {
+        splits: true,
+        installmentPlan: true,
+        createdBy: { select: { id: true, displayName: true, email: true } },
+        paidBy: { select: { id: true, displayName: true, email: true } },
+      },
     });
     expect(result?.id).toBe('expense-1');
   });
@@ -247,5 +268,20 @@ describe('ExpensesRepository', () => {
     await expect(
       repository.findLatestByInstallmentPlanId('plan-1'),
     ).resolves.toBeNull();
+  });
+  it('search con pendingPaymentMethodForUserId filtra gastos sin medio de pago pagados por ese usuario', async () => {
+    prisma.expense.findMany.mockResolvedValue([EXPENSE_ROW]);
+    await repository.search(
+      { groupIds: ['group-1'], pendingPaymentMethodForUserId: 'user-2' },
+      0,
+      10,
+    );
+    const where = (prisma.expense.findMany.mock.calls as unknown[][])[0][0] as {
+      where: Record<string, unknown>;
+    };
+    expect(where.where).toMatchObject({
+      paymentMethodId: null,
+      paidByUserId: 'user-2',
+    });
   });
 });

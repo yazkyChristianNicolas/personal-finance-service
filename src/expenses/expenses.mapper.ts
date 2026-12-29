@@ -2,8 +2,13 @@ import {
   Expense,
   ExpenseSplit,
   InstallmentPlan,
+  User,
 } from '../../generated/prisma/client';
-import { ExpenseModel, ExpenseSplitModel } from './model/expense.model';
+import {
+  ExpenseModel,
+  ExpenseSplitModel,
+  ExpenseUserRefModel,
+} from './model/expense.model';
 import { InstallmentPlanModel } from './model/installment-plan.model';
 import {
   ExpenseResponseDto,
@@ -11,9 +16,13 @@ import {
 } from './dto/response/expense-response.dto';
 import { ExpenseSearchResultDto } from './dto/response/expense-search-result.dto';
 
+export type ExpenseUserRow = Pick<User, 'id' | 'displayName' | 'email'>;
+
 export interface ExpenseRowWithSplits extends Expense {
   splits: ExpenseSplit[];
   installmentPlan: InstallmentPlan | null;
+  createdBy: ExpenseUserRow;
+  paidBy: ExpenseUserRow;
 }
 
 /** Métodos estáticos y sin estado: fila Prisma <-> Model <-> DTOs de respuesta. */
@@ -29,6 +38,9 @@ export class ExpensesMapper {
       groupId: row.groupId,
       paymentMethodId: row.paymentMethodId,
       createdByUserId: row.createdByUserId,
+      createdBy: ExpensesMapper.toUserRefModel(row.createdBy),
+      paidByUserId: row.paidByUserId,
+      paidBy: ExpensesMapper.toUserRefModel(row.paidBy),
       isRecurring: row.isRecurring,
       recurringTemplateId: row.recurringTemplateId,
       installmentPlanId: row.installmentPlanId,
@@ -38,6 +50,10 @@ export class ExpensesMapper {
       createdAt: row.createdAt,
       splits: row.splits.map(ExpensesMapper.toSplitModel),
     };
+  }
+
+  static toUserRefModel(this: void, row: ExpenseUserRow): ExpenseUserRefModel {
+    return { userId: row.id, displayName: row.displayName, email: row.email };
   }
 
   static toInstallmentPlanModel(
@@ -91,6 +107,8 @@ export class ExpensesMapper {
       description: model.description,
       category: model.category,
       groupId: model.groupId,
+      createdBy: model.createdBy,
+      paidBy: model.paidBy,
     };
   }
 }
