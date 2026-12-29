@@ -6,6 +6,12 @@ export interface ExpenseSplitResponseDto {
   percentage: number | null;
 }
 
+export interface ExpenseUserRefResponseDto {
+  userId: string;
+  displayName: string | null;
+  email: string;
+}
+
 /** Objeto completo (findById/create/patch) — GET /expenses (search) usa el minificado. */
 export interface ExpenseResponseDto {
   id: string;
@@ -16,7 +22,12 @@ export interface ExpenseResponseDto {
   category: string;
   groupId: string;
   paymentMethodId: string;
+  /** Quien cargó el gasto en el sistema. */
   createdByUserId: string;
+  createdBy: ExpenseUserRefResponseDto;
+  /** Quien pagó efectivamente. */
+  paidByUserId: string;
+  paidBy: ExpenseUserRefResponseDto;
   isRecurring: boolean;
   recurringTemplateId: string | null;
   installmentPlanId: string | null;

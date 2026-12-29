@@ -11,6 +11,10 @@ const USER_ID = 'user-1';
 const GROUP_ID = 'group-1';
 const PAYMENT_METHOD_ID = 'pm-1';
 
+function userRef(userId: string) {
+  return { userId, displayName: null, email: `${userId}@example.com` };
+}
+
 function baseDto(overrides: Partial<CreateExpenseDto> = {}): CreateExpenseDto {
   return {
     date: '2026-01-01',
@@ -36,6 +40,9 @@ function fakeCreate(data: CreateExpenseData): Promise<ExpenseModel> {
     groupId: data.groupId,
     paymentMethodId: data.paymentMethodId,
     createdByUserId: data.createdByUserId,
+    createdBy: userRef(data.createdByUserId),
+    paidByUserId: data.paidByUserId,
+    paidBy: userRef(data.paidByUserId),
     isRecurring: false,
     recurringTemplateId: null,
     installmentPlanId: data.installmentPlanId ?? null,
@@ -123,6 +130,120 @@ describe('ExpensesService', () => {
 
     expect(expensesRepository.create.mock.calls[0][0].splits).toEqual([]);
     expect(result.splits).toEqual([]);
+  });
+
+  describe('quién pagó (paidByUserId)', () => {
+    const OTHER_ID = 'user-2';
+
+    it('por defecto el pagador es quien carga el gasto y su medio de pago se valida', async () => {
+      groupsService.findById.mockResolvedValue({
+        id: GROUP_ID,
+        isDefault: true,
+      });
+
+      const result = await service.create(USER_ID, baseDto());
+
+      expect(expensesRepository.create.mock.calls[0][0].createdByUserId).toBe(
+        USER_ID,
+      );
+      expect(expensesRepository.create.mock.calls[0][0].paidByUserId).toBe(
+        USER_ID,
+      );
+      expect(paymentMethodsService.assertOwnedByUser).toHaveBeenCalledWith(
+        PAYMENT_METHOD_ID,
+        USER_ID,
+      );
+      expect(result.createdBy.userId).toBe(USER_ID);
+      expect(result.paidBy.userId).toBe(USER_ID);
+    });
+
+    it('un miembro puede cargar un gasto a nombre de otro: queda registrado quién lo cargó y quién pagó', async () => {
+      groupsService.findById.mockResolvedValue({
+        id: GROUP_ID,
+        isDefault: false,
+      });
+      groupsService.getMemberUserIds.mockResolvedValue([USER_ID, OTHER_ID]);
+
+      const result = await service.create(
+        USER_ID,
+        baseDto({ splitStrategy: 'EQUAL' as never, paidByUserId: OTHER_ID }),
+      );
+
+      const persisted = expensesRepository.create.mock.calls[0][0];
+      expect(persisted.createdByUserId).toBe(USER_ID);
+      expect(persisted.paidByUserId).toBe(OTHER_ID);
+      expect(result.createdBy.userId).toBe(USER_ID);
+      expect(result.paidBy.userId).toBe(OTHER_ID);
+    });
+
+    it('el medio de pago se valida contra el pagador, no contra quien carga', async () => {
+      groupsService.findById.mockResolvedValue({
+        id: GROUP_ID,
+        isDefault: false,
+      });
+      groupsService.getMemberUserIds.mockResolvedValue([USER_ID, OTHER_ID]);
+
+      await service.create(
+        USER_ID,
+        baseDto({ splitStrategy: 'EQUAL' as never, paidByUserId: OTHER_ID }),
+      );
+
+      expect(paymentMethodsService.assertOwnedByUser).toHaveBeenCalledWith(
+        PAYMENT_METHOD_ID,
+        OTHER_ID,
+      );
+      expect(paymentMethodsService.assertOwnedByUser).not.toHaveBeenCalledWith(
+        PAYMENT_METHOD_ID,
+        USER_ID,
+      );
+    });
+
+    it('rechaza un pagador que no es miembro del grupo', async () => {
+      groupsService.findById.mockResolvedValue({
+        id: GROUP_ID,
+        isDefault: false,
+      });
+      groupsService.getMemberUserIds.mockResolvedValue([USER_ID]);
+
+      await expect(
+        service.create(
+          USER_ID,
+          baseDto({ splitStrategy: 'EQUAL' as never, paidByUserId: OTHER_ID }),
+        ),
+      ).rejects.toThrow('paid_by_not_a_group_member');
+      expect(expensesRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('en el grupo Personal el pagador solo puede ser el propio usuario', async () => {
+      groupsService.findById.mockResolvedValue({
+        id: GROUP_ID,
+        isDefault: true,
+      });
+
+      await expect(
+        service.create(USER_ID, baseDto({ paidByUserId: OTHER_ID })),
+      ).rejects.toThrow('paid_by_must_be_self_in_personal_group');
+      expect(expensesRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('patch valida el nuevo medio de pago contra quien pagó el gasto, no contra quien edita', async () => {
+      expensesRepository.findById.mockResolvedValue({
+        id: 'expense-1',
+        groupId: GROUP_ID,
+        installmentPlanId: null,
+        paidByUserId: OTHER_ID,
+      });
+      expensesRepository.update.mockResolvedValue({ id: 'expense-1' });
+
+      await service
+        .patch(USER_ID, 'expense-1', { paymentMethodId: 'pm-9' })
+        .catch(() => undefined);
+
+      expect(paymentMethodsService.assertOwnedByUser).toHaveBeenCalledWith(
+        'pm-9',
+        OTHER_ID,
+      );
+    });
   });
 
   it('exige splitStrategy en un grupo no-Personal', async () => {
@@ -250,6 +371,9 @@ describe('ExpensesService', () => {
       groupId: GROUP_ID,
       paymentMethodId: PAYMENT_METHOD_ID,
       createdByUserId: USER_ID,
+      createdBy: userRef(USER_ID),
+      paidByUserId: USER_ID,
+      paidBy: userRef(USER_ID),
       isRecurring: false,
       recurringTemplateId: null,
       installmentPlanId: null,
@@ -303,6 +427,9 @@ describe('ExpensesService', () => {
       groupId: GROUP_ID,
       paymentMethodId: PAYMENT_METHOD_ID,
       createdByUserId: USER_ID,
+      createdBy: userRef(USER_ID),
+      paidByUserId: USER_ID,
+      paidBy: userRef(USER_ID),
       isRecurring: false,
       recurringTemplateId: null,
       installmentPlanId: null,
@@ -342,6 +469,9 @@ describe('ExpensesService', () => {
       groupId: GROUP_ID,
       paymentMethodId: PAYMENT_METHOD_ID,
       createdByUserId: USER_ID,
+      createdBy: userRef(USER_ID),
+      paidByUserId: USER_ID,
+      paidBy: userRef(USER_ID),
       isRecurring: false,
       recurringTemplateId: null,
       installmentPlanId: null,
@@ -474,6 +604,9 @@ describe('ExpensesService', () => {
       groupId: GROUP_ID,
       paymentMethodId: PAYMENT_METHOD_ID,
       createdByUserId: USER_ID,
+      createdBy: userRef(USER_ID),
+      paidByUserId: USER_ID,
+      paidBy: userRef(USER_ID),
       isRecurring: false,
       recurringTemplateId: null,
       installmentPlanId: 'plan-1',
@@ -573,6 +706,9 @@ describe('ExpensesService', () => {
       groupId: GROUP_ID,
       paymentMethodId: PAYMENT_METHOD_ID,
       createdByUserId: USER_ID,
+      createdBy: userRef(USER_ID),
+      paidByUserId: USER_ID,
+      paidBy: userRef(USER_ID),
       isRecurring: false,
       recurringTemplateId: null,
       installmentPlanId: null,

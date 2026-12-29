@@ -82,6 +82,31 @@ curl examples) is in `README.md`.
 
 ## Non-obvious decisions (and why)
 
+- **Shared expenses: quién cargó vs. quién pagó** — `Expense.createdByUserId`
+  (quien lo cargó en el sistema) y `Expense.paidByUserId` (quien pagó; por
+  defecto el mismo). Cualquier miembro puede cargar un gasto a nombre de otro
+  miembro; ambos se devuelven como `created_by` / `paid_by` (`user_id`,
+  `display_name`, `email`) en `GET /expenses` y `GET /expenses/:id`. El medio
+  de pago se valida contra **el pagador**, no contra quien carga (los medios de
+  pago son privados de cada usuario), y en el grupo Personal el pagador solo
+  puede ser uno mismo.
+- **Invitaciones a grupos** (`group-invitations/`): link de un solo uso con
+  vencimiento (7 días por defecto, máx. 30), token `pfi_…` del que solo se
+  guarda el sha256; el token en claro aparece únicamente en la respuesta de
+  `POST /groups/:id/invitations`. Opcionalmente atada a un email (solo ese
+  usuario puede ver/aceptar). Los usuarios los da de alta el dueño en Keycloak
+  de antemano: aceptar la invitación requiere estar autenticado, no crea
+  cuentas. El alta del miembro y el consumo del link van en una sola
+  transacción (`acceptInTransaction`) y el `updateMany` condicional evita que
+  dos requests usen el mismo link. `INVITATION_BASE_URL` (opcional) arma
+  `invite_url`; sin ella la API devuelve solo el token.
+- **Administración de grupos**: solo `OWNER` invita, renombra, borra, quita
+  miembros o cambia roles; cualquier miembro puede salirse. Nunca se quita ni
+  degrada al último `OWNER`, y nada de esto aplica al grupo Personal. Quitar a
+  alguien con gastos en el grupo (pagados, cargados o con split) y borrar un
+  grupo con gastos se rechaza con 409 — es una regla conservadora hasta que
+  exista el cálculo de saldos; ahí pasa a ser "saldo == 0".
+
 - **Offset pagination with a total count, not cursor-based** — explicit
   project decision, a deliberate departure from the `rest-api-guidelines`
   skill's own recommendation (its rules 160/254). If one specific collection

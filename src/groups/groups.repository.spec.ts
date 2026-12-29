@@ -21,13 +21,19 @@ function createMockPrisma() {
     groupMember: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
+      findUnique: jest.fn(),
       count: jest.fn(),
+      delete: jest.fn(),
+      update: jest.fn(),
     },
+    expense: { findFirst: jest.fn() },
     group: {
       create: jest.fn(),
       findMany: jest.fn(),
       count: jest.fn(),
       findUnique: jest.fn(),
+      update: jest.fn(),
+      delete: jest.fn(),
     },
   };
 }
@@ -201,6 +207,69 @@ describe('GroupsRepository', () => {
       where: { groupId: 'group-1' },
       orderBy: { id: 'asc' },
       select: { userId: true },
+    });
+  });
+  it('findMemberRole devuelve el rol o null si no es miembro', async () => {
+    prisma.groupMember.findUnique.mockResolvedValueOnce({ role: 'OWNER' });
+    expect(await repository.findMemberRole('g1', 'u1')).toBe('OWNER');
+    expect(prisma.groupMember.findUnique).toHaveBeenCalledWith({
+      where: { userId_groupId: { userId: 'u1', groupId: 'g1' } },
+      select: { role: true },
+    });
+    prisma.groupMember.findUnique.mockResolvedValueOnce(null);
+    expect(await repository.findMemberRole('g1', 'u2')).toBeNull();
+  });
+
+  it('countOwners cuenta solo OWNER', async () => {
+    prisma.groupMember.count.mockResolvedValue(2);
+    expect(await repository.countOwners('g1')).toBe(2);
+    expect(prisma.groupMember.count).toHaveBeenCalledWith({
+      where: { groupId: 'g1', role: 'OWNER' },
+    });
+  });
+
+  it('update, delete, removeMember y updateMemberRole llaman a Prisma con la clave correcta', async () => {
+    prisma.group.update.mockResolvedValue(GROUP_ROW);
+    await repository.update('g1', 'Nuevo');
+    expect(prisma.group.update).toHaveBeenCalledWith({
+      where: { id: 'g1' },
+      data: { name: 'Nuevo' },
+    });
+
+    await repository.delete('g1');
+    expect(prisma.group.delete).toHaveBeenCalledWith({ where: { id: 'g1' } });
+
+    await repository.removeMember('g1', 'u1');
+    expect(prisma.groupMember.delete).toHaveBeenCalledWith({
+      where: { userId_groupId: { userId: 'u1', groupId: 'g1' } },
+    });
+
+    prisma.groupMember.update.mockResolvedValue(MEMBER_ROW);
+    const member = await repository.updateMemberRole('g1', 'u1', 'MEMBER');
+    expect(prisma.groupMember.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId_groupId: { userId: 'u1', groupId: 'g1' } },
+        data: { role: 'MEMBER' },
+      }),
+    );
+    expect(member.userId).toBe('user-1');
+  });
+
+  it('hasExpenses / hasExpensesInvolving traducen findFirst a boolean', async () => {
+    prisma.expense.findFirst.mockResolvedValueOnce({ id: 'e1' });
+    expect(await repository.hasExpenses('g1')).toBe(true);
+    prisma.expense.findFirst.mockResolvedValueOnce(null);
+    expect(await repository.hasExpensesInvolving('g1', 'u1')).toBe(false);
+    expect(prisma.expense.findFirst).toHaveBeenLastCalledWith({
+      where: {
+        groupId: 'g1',
+        OR: [
+          { paidByUserId: 'u1' },
+          { createdByUserId: 'u1' },
+          { splits: { some: { userId: 'u1' } } },
+        ],
+      },
+      select: { id: true },
     });
   });
 });

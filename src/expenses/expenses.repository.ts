@@ -5,6 +5,15 @@ import { ExpenseModel } from './model/expense.model';
 import { InstallmentPlanModel } from './model/installment-plan.model';
 import { ExpensesMapper } from './expenses.mapper';
 
+/** Todo lo que ExpensesMapper.toModel necesita (ver ExpenseRowWithSplits). */
+const USER_REF_SELECT = { id: true, displayName: true, email: true } as const;
+const EXPENSE_INCLUDE = {
+  splits: true,
+  installmentPlan: true,
+  createdBy: { select: USER_REF_SELECT },
+  paidBy: { select: USER_REF_SELECT },
+} as const;
+
 export interface CreateExpenseSplitData {
   userId: string;
   amount: number;
@@ -20,6 +29,7 @@ export interface CreateExpenseData {
   groupId: string;
   paymentMethodId: string;
   createdByUserId: string;
+  paidByUserId: string;
   installmentPlanId?: string | null;
   installmentNumber?: number | null;
   splits: CreateExpenseSplitData[];
@@ -69,11 +79,12 @@ export class ExpensesRepository {
         groupId: data.groupId,
         paymentMethodId: data.paymentMethodId,
         createdByUserId: data.createdByUserId,
+        paidByUserId: data.paidByUserId,
         installmentPlanId: data.installmentPlanId ?? null,
         installmentNumber: data.installmentNumber ?? null,
         ...(data.splits.length > 0 ? { splits: { create: data.splits } } : {}),
       },
-      include: { splits: true, installmentPlan: true },
+      include: EXPENSE_INCLUDE,
     });
     return ExpensesMapper.toModel(row);
   }
@@ -88,7 +99,7 @@ export class ExpensesRepository {
       orderBy: [{ date: 'desc' }, { id: 'desc' }],
       skip,
       take,
-      include: { splits: true, installmentPlan: true },
+      include: EXPENSE_INCLUDE,
     });
     return rows.map(ExpensesMapper.toModel);
   }
@@ -100,7 +111,7 @@ export class ExpensesRepository {
   async findById(id: string): Promise<ExpenseModel | null> {
     const row = await this.prisma.expense.findUnique({
       where: { id },
-      include: { splits: true, installmentPlan: true },
+      include: EXPENSE_INCLUDE,
     });
     return row ? ExpensesMapper.toModel(row) : null;
   }
@@ -109,7 +120,7 @@ export class ExpensesRepository {
     const row = await this.prisma.expense.update({
       where: { id },
       data,
-      include: { splits: true, installmentPlan: true },
+      include: EXPENSE_INCLUDE,
     });
     return ExpensesMapper.toModel(row);
   }
@@ -159,7 +170,7 @@ export class ExpensesRepository {
     const row = await this.prisma.expense.findFirst({
       where: { installmentPlanId: planId },
       orderBy: { installmentNumber: 'desc' },
-      include: { splits: true, installmentPlan: true },
+      include: EXPENSE_INCLUDE,
     });
     return row ? ExpensesMapper.toModel(row) : null;
   }

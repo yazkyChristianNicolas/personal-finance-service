@@ -6,6 +6,13 @@ export interface ExpenseSplitModel {
   percentage: number | null;
 }
 
+/** Referencia mínima a un usuario, para mostrar "cargado por" / "pagado por" sin otro request. */
+export interface ExpenseUserRefModel {
+  userId: string;
+  displayName: string | null;
+  email: string;
+}
+
 export interface ExpenseModel {
   id: string;
   date: Date;
@@ -15,7 +22,12 @@ export interface ExpenseModel {
   category: string;
   groupId: string;
   paymentMethodId: string;
+  /** Quien cargó el gasto en el sistema. */
   createdByUserId: string;
+  createdBy: ExpenseUserRefModel;
+  /** Quien pagó efectivamente (puede ser otro miembro del grupo). */
+  paidByUserId: string;
+  paidBy: ExpenseUserRefModel;
   isRecurring: boolean;
   recurringTemplateId: string | null;
   installmentPlanId: string | null;

@@ -43,6 +43,15 @@ export class CreateExpenseDto {
   @IsNotEmpty()
   paymentMethodId!: string;
 
+  /**
+   * Quién pagó. Opcional: por defecto es quien carga el gasto. Debe ser miembro del
+   * grupo y dueño del medio de pago; en el grupo Personal solo puede ser el propio usuario.
+   */
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  paidByUserId?: string;
+
   /** Requerido si groupId no es el grupo "Personal" del creador; ver ExpensesService. */
   @IsOptional()
   @IsEnum(SplitStrategy)

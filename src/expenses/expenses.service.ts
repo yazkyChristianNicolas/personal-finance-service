@@ -44,15 +44,11 @@ export class ExpensesService {
     dto: CreateExpenseDto,
   ): Promise<ExpenseResponseDto> {
     await this.groupsService.assertMembership(userId, dto.groupId);
-    await this.paymentMethodsService.assertOwnedByUser(
-      dto.paymentMethodId,
-      userId,
-    );
-
     const group = await this.groupsService.findById(dto.groupId);
+    const paidByUserId = await this.resolvePayer(userId, dto, group);
 
     if (dto.installmentsCount) {
-      return this.createWithInstallments(userId, dto, group);
+      return this.createWithInstallments(userId, paidByUserId, dto, group);
     }
 
     const splits = group.isDefault ? [] : await this.buildSplits(dto);
@@ -67,9 +63,37 @@ export class ExpensesService {
       groupId: dto.groupId,
       paymentMethodId: dto.paymentMethodId,
       createdByUserId: userId,
+      paidByUserId,
       splits,
     });
     return ExpensesMapper.toResponseDto(model);
+  }
+
+  /**
+   * Quién pagó: por defecto quien carga el gasto, pero cualquier miembro puede cargar
+   * un gasto a nombre de otro. El medio de pago es del pagador (no de quien carga), y
+   * en el grupo Personal el pagador solo puede ser el propio usuario.
+   */
+  private async resolvePayer(
+    userId: string,
+    dto: CreateExpenseDto,
+    group: GroupModel,
+  ): Promise<string> {
+    const paidByUserId = dto.paidByUserId ?? userId;
+    if (paidByUserId !== userId) {
+      if (group.isDefault) {
+        throw new BadRequestException('paid_by_must_be_self_in_personal_group');
+      }
+      const memberUserIds = await this.groupsService.getMemberUserIds(group.id);
+      if (!memberUserIds.includes(paidByUserId)) {
+        throw new BadRequestException('paid_by_not_a_group_member');
+      }
+    }
+    await this.paymentMethodsService.assertOwnedByUser(
+      dto.paymentMethodId,
+      paidByUserId,
+    );
+    return paidByUserId;
   }
 
   /**
@@ -80,6 +104,7 @@ export class ExpensesService {
    */
   private async createWithInstallments(
     userId: string,
+    paidByUserId: string,
     dto: CreateExpenseDto,
     group: GroupModel,
   ): Promise<ExpenseResponseDto> {
@@ -113,6 +138,7 @@ export class ExpensesService {
       groupId: dto.groupId,
       paymentMethodId: dto.paymentMethodId,
       createdByUserId: userId,
+      paidByUserId,
       installmentPlanId: plan.id,
       installmentNumber: 1,
       splits,
@@ -167,6 +193,7 @@ export class ExpensesService {
         groupId: sourceExpense.groupId,
         paymentMethodId: sourceExpense.paymentMethodId,
         createdByUserId: sourceExpense.createdByUserId,
+        paidByUserId: sourceExpense.paidByUserId,
         installmentPlanId: plan.id,
         installmentNumber: nextInstallmentNumber,
         splits,
@@ -237,9 +264,10 @@ export class ExpensesService {
     }
 
     if (dto.paymentMethodId) {
+      // El medio de pago es de quien pagó, no de quien edita el gasto.
       await this.paymentMethodsService.assertOwnedByUser(
         dto.paymentMethodId,
-        userId,
+        expense.paidByUserId,
       );
     }
 
