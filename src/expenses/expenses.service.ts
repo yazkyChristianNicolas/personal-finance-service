@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -61,7 +62,7 @@ export class ExpensesService {
       description: dto.description,
       category: dto.category,
       groupId: dto.groupId,
-      paymentMethodId: dto.paymentMethodId,
+      paymentMethodId: dto.paymentMethodId ?? null,
       createdByUserId: userId,
       paidByUserId,
       splits,
@@ -89,10 +90,17 @@ export class ExpensesService {
         throw new BadRequestException('paid_by_not_a_group_member');
       }
     }
-    await this.paymentMethodsService.assertOwnedByUser(
-      dto.paymentMethodId,
-      paidByUserId,
-    );
+    if (dto.paymentMethodId) {
+      await this.paymentMethodsService.assertOwnedByUser(
+        dto.paymentMethodId,
+        paidByUserId,
+      );
+    } else if (paidByUserId === userId) {
+      throw new BadRequestException('payment_method_required');
+    } else if (dto.installmentsCount) {
+      // El plan de cuotas cuelga de la tarjeta, así que no puede quedar para después.
+      throw new BadRequestException('payment_method_required_for_installments');
+    }
     return paidByUserId;
   }
 
@@ -119,8 +127,9 @@ export class ExpensesService {
       throw new BadRequestException('installments_count_too_high_for_amount');
     }
 
+    // resolvePayer garantiza que con cuotas siempre hay medio de pago.
     const plan = await this.expensesRepository.createInstallmentPlan({
-      paymentMethodId: dto.paymentMethodId,
+      paymentMethodId: dto.paymentMethodId!,
       totalAmount,
       installmentsCount,
     });
@@ -136,7 +145,7 @@ export class ExpensesService {
       description: dto.description,
       category: dto.category,
       groupId: dto.groupId,
-      paymentMethodId: dto.paymentMethodId,
+      paymentMethodId: dto.paymentMethodId!,
       createdByUserId: userId,
       paidByUserId,
       installmentPlanId: plan.id,
@@ -227,6 +236,9 @@ export class ExpensesService {
       groupIds,
       category: query.category,
       paymentMethodId: query.paymentMethodId,
+      pendingPaymentMethodForUserId: query.pendingPaymentMethod
+        ? userId
+        : undefined,
       currency: query.currency,
       dateFrom: query.dateFrom ? new Date(query.dateFrom) : undefined,
       dateTo: query.dateTo ? new Date(query.dateTo) : undefined,
@@ -264,7 +276,11 @@ export class ExpensesService {
     }
 
     if (dto.paymentMethodId) {
-      // El medio de pago es de quien pagó, no de quien edita el gasto.
+      // El medio de pago es de quien pagó: solo él puede elegirlo (o cambiarlo), que es como
+      // completa un gasto que otro cargó a su nombre sin medio de pago.
+      if (userId !== expense.paidByUserId) {
+        throw new ForbiddenException('only_payer_can_set_payment_method');
+      }
       await this.paymentMethodsService.assertOwnedByUser(
         dto.paymentMethodId,
         expense.paidByUserId,

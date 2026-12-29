@@ -27,7 +27,7 @@ export interface CreateExpenseData {
   description: string;
   category: string;
   groupId: string;
-  paymentMethodId: string;
+  paymentMethodId: string | null;
   createdByUserId: string;
   paidByUserId: string;
   installmentPlanId?: string | null;
@@ -54,6 +54,8 @@ export interface ExpenseSearchFilter {
   groupIds: string[];
   category?: string;
   paymentMethodId?: string;
+  /** Gastos pagados por este usuario que todavía no tienen medio de pago. */
+  pendingPaymentMethodForUserId?: string;
   currency?: string;
   dateFrom?: Date;
   dateTo?: Date;
@@ -181,6 +183,12 @@ export class ExpensesRepository {
       ...(filter.category ? { category: filter.category } : {}),
       ...(filter.paymentMethodId
         ? { paymentMethodId: filter.paymentMethodId }
+        : {}),
+      ...(filter.pendingPaymentMethodForUserId
+        ? {
+            paymentMethodId: null,
+            paidByUserId: filter.pendingPaymentMethodForUserId,
+          }
         : {}),
       ...(filter.currency ? { currency: filter.currency } : {}),
       ...(filter.dateFrom || filter.dateTo

@@ -89,7 +89,11 @@ curl examples) is in `README.md`.
   `display_name`, `email`) en `GET /expenses` y `GET /expenses/:id`. El medio
   de pago se valida contra **el pagador**, no contra quien carga (los medios de
   pago son privados de cada usuario), y en el grupo Personal el pagador solo
-  puede ser uno mismo.
+  puede ser uno mismo. Si el gasto se carga a nombre de otro, `payment_method_id`
+  puede omitirse (queda `null`) y **solo el pagador** lo completa después con
+  `PATCH /expenses/:id`; `GET /expenses?pending_payment_method=true` lista los
+  que le faltan completar. Con pagador == quien carga sigue siendo obligatorio,
+  y las compras en cuotas lo exigen siempre (el plan cuelga de la tarjeta).
 - **Invitaciones a grupos** (`group-invitations/`): link de un solo uso con
   vencimiento (7 días por defecto, máx. 30), token `pfi_…` del que solo se
   guarda el sha256; el token en claro aparece únicamente en la respuesta de

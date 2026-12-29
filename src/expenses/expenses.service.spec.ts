@@ -226,7 +226,114 @@ describe('ExpensesService', () => {
       expect(expensesRepository.create).not.toHaveBeenCalled();
     });
 
-    it('patch valida el nuevo medio de pago contra quien pagó el gasto, no contra quien edita', async () => {
+    it('un gasto cargado a nombre de otro puede omitir el medio de pago (lo completa el pagador)', async () => {
+      groupsService.findById.mockResolvedValue({
+        id: GROUP_ID,
+        isDefault: false,
+      });
+      groupsService.getMemberUserIds.mockResolvedValue([USER_ID, OTHER_ID]);
+
+      const result = await service.create(
+        USER_ID,
+        baseDto({
+          splitStrategy: 'EQUAL' as never,
+          paidByUserId: OTHER_ID,
+          paymentMethodId: undefined,
+        }),
+      );
+
+      expect(
+        expensesRepository.create.mock.calls[0][0].paymentMethodId,
+      ).toBeNull();
+      expect(paymentMethodsService.assertOwnedByUser).not.toHaveBeenCalled();
+      expect(result.paymentMethodId).toBeNull();
+    });
+
+    it('si pagás vos, el medio de pago sigue siendo obligatorio', async () => {
+      groupsService.findById.mockResolvedValue({
+        id: GROUP_ID,
+        isDefault: true,
+      });
+      await expect(
+        service.create(USER_ID, baseDto({ paymentMethodId: undefined })),
+      ).rejects.toThrow('payment_method_required');
+      expect(expensesRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('las cuotas a nombre de otro exigen medio de pago (el plan cuelga de la tarjeta)', async () => {
+      groupsService.findById.mockResolvedValue({
+        id: GROUP_ID,
+        isDefault: false,
+      });
+      groupsService.getMemberUserIds.mockResolvedValue([USER_ID, OTHER_ID]);
+      await expect(
+        service.create(
+          USER_ID,
+          baseDto({
+            splitStrategy: 'EQUAL' as never,
+            paidByUserId: OTHER_ID,
+            paymentMethodId: undefined,
+            installmentsCount: 3,
+          }),
+        ),
+      ).rejects.toThrow('payment_method_required_for_installments');
+    });
+
+    it('solo el pagador puede elegir el medio de pago de un gasto que cargó otro', async () => {
+      expensesRepository.findById.mockResolvedValue({
+        id: 'expense-1',
+        groupId: GROUP_ID,
+        installmentPlanId: null,
+        paymentMethodId: null,
+        paidByUserId: OTHER_ID,
+      });
+      await expect(
+        service.patch(USER_ID, 'expense-1', { paymentMethodId: 'pm-9' }),
+      ).rejects.toThrow('only_payer_can_set_payment_method');
+      expect(expensesRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('el pagador completa el medio de pago de un gasto que cargó otro', async () => {
+      expensesRepository.findById.mockResolvedValue({
+        id: 'expense-1',
+        groupId: GROUP_ID,
+        installmentPlanId: null,
+        paymentMethodId: null,
+        paidByUserId: OTHER_ID,
+      });
+      expensesRepository.update.mockResolvedValue({
+        id: 'expense-1',
+        splits: [],
+        createdBy: userRef(USER_ID),
+        paidBy: userRef(OTHER_ID),
+      });
+
+      await service.patch(OTHER_ID, 'expense-1', { paymentMethodId: 'pm-9' });
+
+      expect(paymentMethodsService.assertOwnedByUser).toHaveBeenCalledWith(
+        'pm-9',
+        OTHER_ID,
+      );
+      expect(
+        (expensesRepository.update.mock.calls as unknown[][])[0][1],
+      ).toMatchObject({ paymentMethodId: 'pm-9' });
+    });
+
+    it('search con pending_payment_method filtra por los gastos que pagó el usuario sin medio de pago', async () => {
+      groupsService.getMemberGroupIds.mockResolvedValue([GROUP_ID]);
+      expensesRepository.search.mockResolvedValue([]);
+      expensesRepository.count.mockResolvedValue(0);
+
+      await service.search(USER_ID, { pendingPaymentMethod: true });
+
+      expect(
+        (expensesRepository.search.mock.calls as unknown[][])[0][0],
+      ).toMatchObject({
+        pendingPaymentMethodForUserId: USER_ID,
+      });
+    });
+
+    it('patch valida el nuevo medio de pago contra quien pagó el gasto', async () => {
       expensesRepository.findById.mockResolvedValue({
         id: 'expense-1',
         groupId: GROUP_ID,
@@ -236,7 +343,7 @@ describe('ExpensesService', () => {
       expensesRepository.update.mockResolvedValue({ id: 'expense-1' });
 
       await service
-        .patch(USER_ID, 'expense-1', { paymentMethodId: 'pm-9' })
+        .patch(OTHER_ID, 'expense-1', { paymentMethodId: 'pm-9' })
         .catch(() => undefined);
 
       expect(paymentMethodsService.assertOwnedByUser).toHaveBeenCalledWith(

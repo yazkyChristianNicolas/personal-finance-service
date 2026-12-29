@@ -120,7 +120,7 @@ model Expense {
   description         String
   category            String
   groupId             String
-  paymentMethodId     String
+  paymentMethodId     String? // null = gasto cargado a nombre de otro; el pagador lo completa después
   createdByUserId     String // quién cargó el gasto en el sistema
   paidByUserId        String // quién pagó efectivamente (puede ser distinto de quien lo cargó)
   isRecurring         Boolean  @default(false)
@@ -130,7 +130,7 @@ model Expense {
   createdAt           DateTime @default(now())
 
   group                Group              @relation(fields: [groupId], references: [id], onDelete: Restrict)
-  paymentMethod        PaymentMethod      @relation(fields: [paymentMethodId], references: [id], onDelete: Restrict)
+  paymentMethod        PaymentMethod?     @relation(fields: [paymentMethodId], references: [id], onDelete: Restrict)
   createdBy            User               @relation("CreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
   paidBy               User               @relation("PaidBy", fields: [paidByUserId], references: [id], onDelete: Restrict)
   splits               ExpenseSplit[]
@@ -149,6 +149,9 @@ model Expense {
   @@index([paymentMethodId])
   // Ídem — onDelete: Restrict de la FK createdBy. No hay filtro por creador en ningún endpoint hoy.
   @@index([createdByUserId])
+  // GET /expenses?pending_payment_method=true filtra por paidByUserId (+ paymentMethodId null), y
+  // además cubre el onDelete: Restrict de la FK paidBy.
+  @@index([paidByUserId])
   @@map("expenses")
 }
 

@@ -269,4 +269,19 @@ describe('ExpensesRepository', () => {
       repository.findLatestByInstallmentPlanId('plan-1'),
     ).resolves.toBeNull();
   });
+  it('search con pendingPaymentMethodForUserId filtra gastos sin medio de pago pagados por ese usuario', async () => {
+    prisma.expense.findMany.mockResolvedValue([EXPENSE_ROW]);
+    await repository.search(
+      { groupIds: ['group-1'], pendingPaymentMethodForUserId: 'user-2' },
+      0,
+      10,
+    );
+    const where = (prisma.expense.findMany.mock.calls as unknown[][])[0][0] as {
+      where: Record<string, unknown>;
+    };
+    expect(where.where).toMatchObject({
+      paymentMethodId: null,
+      paidByUserId: 'user-2',
+    });
+  });
 });

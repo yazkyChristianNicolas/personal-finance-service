@@ -39,9 +39,14 @@ export class CreateExpenseDto {
   @IsNotEmpty()
   groupId!: string;
 
+  /**
+   * Obligatorio salvo que el gasto se cargue a nombre de otro (`paidByUserId` distinto de
+   * quien carga): ahí puede omitirse y el pagador lo completa después con PATCH.
+   */
+  @IsOptional()
   @IsString()
   @IsNotEmpty()
-  paymentMethodId!: string;
+  paymentMethodId?: string;
 
   /**
    * Quién pagó. Opcional: por defecto es quien carga el gasto. Debe ser miembro del

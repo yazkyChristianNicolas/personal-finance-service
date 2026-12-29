@@ -1,5 +1,6 @@
-import { Expose } from 'class-transformer';
+import { Expose, Transform } from 'class-transformer';
 import {
+  IsBoolean,
   IsDateString,
   IsISO4217CurrencyCode,
   IsOptional,
@@ -40,4 +41,11 @@ export class QueryExpensesDto extends PageQueryDto {
   @IsOptional()
   @IsISO4217CurrencyCode()
   currency?: string;
+
+  /** true = solo los gastos que pagaste vos y que otro cargó sin medio de pago. */
+  @Expose({ name: 'pending_payment_method' })
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' || value === true)
+  @IsBoolean()
+  pendingPaymentMethod?: boolean;
 }

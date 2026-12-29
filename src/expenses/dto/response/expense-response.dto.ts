@@ -21,7 +21,8 @@ export interface ExpenseResponseDto {
   description: string;
   category: string;
   groupId: string;
-  paymentMethodId: string;
+  /** null si el gasto se cargó a nombre de otro y el pagador todavía no lo completó. */
+  paymentMethodId: string | null;
   /** Quien cargó el gasto en el sistema. */
   createdByUserId: string;
   createdBy: ExpenseUserRefResponseDto;
